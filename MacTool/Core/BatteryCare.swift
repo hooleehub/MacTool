@@ -2,7 +2,7 @@ import Foundation
 
 /// 当前生效的充电管理策略。powerd 会把策略归档写入
 /// /Library/Preferences/com.apple.powerd.charging.plist(所有用户可读)
-enum ChargePolicy: Equatable {
+enum ChargePolicy: Equatable, Sendable {
     /// 用户在「系统设置 > 电池 > 充电」里设定的充电上限
     case chargeLimit(Int)
     /// 优化电池充电等系统策略正在暂缓充电;Int 为暂缓的电量上限(可能读不到)

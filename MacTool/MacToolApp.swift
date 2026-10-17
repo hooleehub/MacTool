@@ -31,7 +31,7 @@ struct MacToolApp: App {
     @State private var tools = ToolService()
     @State private var speedTest = SpeedTestService()
     @State private var bluetooth = BluetoothBatteryService()
-    @StateObject private var settings = AppSettings()
+    @State private var settings = AppSettings()
 
     init() {
         let metrics = SystemMetrics()
@@ -69,7 +69,7 @@ struct MacToolApp: App {
                 .environment(uninstaller)
                 .environment(speedTest)
                 .environment(bluetooth)
-                .environmentObject(settings)
+                .environment(settings)
         } label: {
             MenuBarLabel()
                 .environment(metrics)
@@ -81,7 +81,7 @@ struct MacToolApp: App {
             SettingsView()
                 .environment(clipboard)
                 .environment(capture)
-                .environmentObject(settings)
+                .environment(settings)
         }
     }
 }

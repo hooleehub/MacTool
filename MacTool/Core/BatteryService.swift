@@ -27,6 +27,103 @@ enum BatteryMath {
     }
 }
 
+/// IOKit / IOPS 读取结果,后台线程采完再回主线程
+struct BatterySnapshot: Sendable {
+    var supported = false
+    var percent = 0
+    var isCharging = false
+    var isCharged = false
+    var onAC = false
+    var timeToEmptyMin: Int?
+    var timeToFullMin: Int?
+    var cycleCount: Int?
+    var designCycleCount: Int?
+    var designCapacity: Int?
+    var maxCapacity: Int?
+    var adapterWattage: Int?
+    var healthPercent: Double?
+    var temperatureC: Double?
+    var voltageV: Double?
+    var wattageW: Double?
+    var chargePolicy: ChargePolicy = .unknown
+}
+
+enum BatteryReader {
+    static func snapshot() -> BatterySnapshot {
+        var snap = BatterySnapshot()
+        readPowerSources(into: &snap)
+        if snap.supported {
+            readSmartBattery(into: &snap)
+            snap.chargePolicy = ChargePolicyReader.read()
+        }
+        return snap
+    }
+
+    // MARK: - IOPSCopyPowerSourcesInfo(电量/充电状态/剩余时间)
+
+    private static func readPowerSources(into snap: inout BatterySnapshot) {
+        guard let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let list = IOPSCopyPowerSourcesList(blob)?.takeRetainedValue() as? [CFTypeRef] else {
+            snap.supported = false
+            return
+        }
+        for ps in list {
+            guard let desc = IOPSGetPowerSourceDescription(blob, ps)?.takeUnretainedValue() as? [String: Any],
+                  let type = desc[kIOPSTypeKey] as? String,
+                  type == kIOPSInternalBatteryType else { continue }
+            snap.supported = true
+            snap.percent = intValue(desc["Current Capacity"]) ?? snap.percent
+            snap.isCharging = desc["Is Charging"] as? Bool ?? snap.isCharging
+            snap.isCharged = desc["Is Charged"] as? Bool ?? snap.isCharged
+            snap.onAC = (desc["Power Source State"] as? String) == kIOPSACPowerValue
+            snap.timeToEmptyMin = intValue(desc["Time to Empty"]).flatMap { $0 > 0 ? $0 : nil }
+            snap.timeToFullMin = intValue(desc["Time to Full Charge"]).flatMap { $0 > 0 ? $0 : nil }
+            return
+        }
+        snap.supported = false
+    }
+
+    // MARK: - IORegistryEntry AppleSmartBattery(循环次数/健康度/功率)
+
+    private static func readSmartBattery(into snap: inout BatterySnapshot) {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        guard service != IO_OBJECT_NULL else { return }
+        defer { IOObjectRelease(service) }
+
+        var unmanaged: Unmanaged<CFMutableDictionary>?
+        guard IORegistryEntryCreateCFProperties(service, &unmanaged, kCFAllocatorDefault, 0) == KERN_SUCCESS,
+              let props = unmanaged?.takeRetainedValue() as? [String: Any] else { return }
+
+        snap.cycleCount = intValue(props["CycleCount"])
+        snap.designCycleCount = intValue(props["DesignCycleCount9C"])
+        let capacities = BatteryMath.capacities(props)
+        snap.designCapacity = capacities.design
+        snap.maxCapacity = capacities.max
+        snap.healthPercent = BatteryMath.health(design: capacities.design, max: capacities.max)
+        if let t = intValue(props["Temperature"]) ?? intValue(props["VirtualTemperature"]) {
+            snap.temperatureC = Double(t) / 100
+        }
+        if let v = intValue(props["Voltage"]) {
+            snap.voltageV = Double(v) / 1000
+        }
+        let mA = int64Value(props["InstantAmperage"]) ?? int64Value(props["Amperage"])
+        if let mA, let voltageV = snap.voltageV {
+            snap.wattageW = abs(voltageV * Double(mA) / 1000)
+        }
+        if let charger = props["ChargerData"] as? [String: Any] {
+            snap.adapterWattage = intValue(charger["Wattage"])
+        }
+    }
+
+    private static func intValue(_ value: Any?) -> Int? {
+        (value as? NSNumber)?.intValue
+    }
+
+    private static func int64Value(_ value: Any?) -> Int64? {
+        (value as? NSNumber)?.int64Value
+    }
+}
+
 @Observable
 @MainActor
 final class BatteryService {
@@ -99,16 +196,34 @@ final class BatteryService {
         guard task == nil else { return }
         task = Task { [weak self] in
             while !Task.isCancelled {
-                self?.refresh()
+                let snap = await Task.detached(priority: .utility) {
+                    BatteryReader.snapshot()
+                }.value
+                guard let self, !Task.isCancelled else { return }
+                self.apply(snap)
                 try? await Task.sleep(for: .seconds(15))
             }
         }
     }
 
-    private func refresh() {
-        readPowerSources()
-        readSmartBattery()
-        chargePolicy = supported ? ChargePolicyReader.read() : .unknown
+    private func apply(_ snap: BatterySnapshot) {
+        supported = snap.supported
+        percent = snap.percent
+        isCharging = snap.isCharging
+        isCharged = snap.isCharged
+        onAC = snap.onAC
+        timeToEmptyMin = snap.timeToEmptyMin
+        timeToFullMin = snap.timeToFullMin
+        cycleCount = snap.cycleCount
+        designCycleCount = snap.designCycleCount
+        designCapacity = snap.designCapacity
+        maxCapacity = snap.maxCapacity
+        adapterWattage = snap.adapterWattage
+        healthPercent = snap.healthPercent
+        temperatureC = snap.temperatureC
+        voltageV = snap.voltageV
+        wattageW = snap.wattageW
+        chargePolicy = snap.chargePolicy
         trackACDuration()
         maybeNotify80()
         if supported, alertsEnabled {
@@ -132,62 +247,6 @@ final class BatteryService {
         }
     }
 
-    // MARK: - IOPSCopyPowerSourcesInfo(电量/充电状态/剩余时间)
-
-    private func readPowerSources() {
-        guard let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-              let list = IOPSCopyPowerSourcesList(blob)?.takeRetainedValue() as? [CFTypeRef] else {
-            supported = false
-            return
-        }
-        for ps in list {
-            guard let desc = IOPSGetPowerSourceDescription(blob, ps)?.takeUnretainedValue() as? [String: Any],
-                  let type = desc[kIOPSTypeKey] as? String,
-                  type == kIOPSInternalBatteryType else { continue }
-            supported = true
-            percent = intValue(desc["Current Capacity"]) ?? percent
-            isCharging = desc["Is Charging"] as? Bool ?? isCharging
-            isCharged = desc["Is Charged"] as? Bool ?? isCharged
-            onAC = (desc["Power Source State"] as? String) == kIOPSACPowerValue
-            timeToEmptyMin = intValue(desc["Time to Empty"]).flatMap { $0 > 0 ? $0 : nil }
-            timeToFullMin = intValue(desc["Time to Full Charge"]).flatMap { $0 > 0 ? $0 : nil }
-            return
-        }
-        supported = false
-    }
-
-    // MARK: - IORegistryEntry AppleSmartBattery(循环次数/健康度/功率)
-
-    private func readSmartBattery() {
-        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
-        guard service != IO_OBJECT_NULL else { return }
-        defer { IOObjectRelease(service) }
-
-        var unmanaged: Unmanaged<CFMutableDictionary>?
-        guard IORegistryEntryCreateCFProperties(service, &unmanaged, kCFAllocatorDefault, 0) == KERN_SUCCESS,
-              let props = unmanaged?.takeRetainedValue() as? [String: Any] else { return }
-
-        cycleCount = intValue(props["CycleCount"])
-        designCycleCount = intValue(props["DesignCycleCount9C"])
-        let capacities = BatteryMath.capacities(props)
-        designCapacity = capacities.design
-        maxCapacity = capacities.max
-        healthPercent = BatteryMath.health(design: capacities.design, max: capacities.max)
-        if let t = intValue(props["Temperature"]) ?? intValue(props["VirtualTemperature"]) {
-            temperatureC = Double(t) / 100
-        }
-        if let v = intValue(props["Voltage"]) {
-            voltageV = Double(v) / 1000
-        }
-        let mA = int64Value(props["InstantAmperage"]) ?? int64Value(props["Amperage"])
-        if let mA, let voltageV {
-            wattageW = abs(voltageV * Double(mA) / 1000)
-        }
-        if let charger = props["ChargerData"] as? [String: Any] {
-            adapterWattage = intValue(charger["Wattage"])
-        }
-    }
-
     // MARK: - 80% 充电提醒
 
     private func maybeNotify80() {
@@ -197,13 +256,5 @@ final class BatteryService {
               !notified80 else { return }
         notified80 = true
         Notifier.post(id: "battery80", title: "电量已达 \(percent)%", body: "可以拔掉充电器,有助于延长电池寿命。")
-    }
-
-    private func intValue(_ value: Any?) -> Int? {
-        (value as? NSNumber)?.intValue
-    }
-
-    private func int64Value(_ value: Any?) -> Int64? {
-        (value as? NSNumber)?.int64Value
     }
 }

@@ -56,7 +56,7 @@ final class ScreenshotTests: XCTestCase {
                 .environment(uninstaller)
                 .environment(speedTest)
                 .environment(bluetooth)
-                .environmentObject(settings)
+                .environment(settings)
             try save(render(view, size: NSSize(width: 380, height: 560)), to: dir, named: name)
         }
 

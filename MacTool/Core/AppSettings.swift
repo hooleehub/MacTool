@@ -21,16 +21,18 @@ enum MenuBarMetric: String, CaseIterable, Identifiable {
     var defaultEnabled: Bool { self == .cpu }
 }
 
-final class AppSettings: ObservableObject {
+@Observable
+@MainActor
+final class AppSettings {
     static let refreshIntervalKey = "refreshInterval"
     static let notify80Key = "batteryNotifyAt80"
 
     /// 监控采样间隔(秒)
-    @Published var refreshInterval: Double {
+    var refreshInterval: Double {
         didSet { UserDefaults.standard.set(refreshInterval, forKey: Self.refreshIntervalKey) }
     }
 
-    @Published var batteryNotifyAt80: Bool {
+    var batteryNotifyAt80: Bool {
         didSet { UserDefaults.standard.set(batteryNotifyAt80, forKey: Self.notify80Key) }
     }
 
@@ -46,11 +48,10 @@ final class AppSettings: ObservableObject {
             } catch {
                 errorMessage = error.localizedDescription
             }
-            objectWillChange.send()
         }
     }
 
-    @Published var errorMessage: String?
+    var errorMessage: String?
 
     init() {
         let defaults = UserDefaults.standard

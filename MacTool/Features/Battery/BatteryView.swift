@@ -4,7 +4,7 @@ import SwiftUI
 struct BatteryView: View {
     @Environment(BatteryService.self) private var battery
     @Environment(BluetoothBatteryService.self) private var bluetooth
-    @EnvironmentObject private var settings: AppSettings
+    @Environment(AppSettings.self) private var settings
     @AppStorage(AlertKind.lowBattery.storageKey) private var lowBatteryAlert = AlertKind.lowBattery.defaultEnabled
     @AppStorage(AlertKind.batteryTemp.storageKey) private var batteryTempAlert = AlertKind.batteryTemp.defaultEnabled
 
@@ -150,7 +150,8 @@ struct BatteryView: View {
     }
 
     private var notifyCard: some View {
-        GroupBox {
+        @Bindable var settings = settings
+        return GroupBox {
             VStack(alignment: .leading, spacing: 4) {
                 Toggle("充电到 80% 时提醒我", isOn: $settings.batteryNotifyAt80)
                 Toggle("电量低于 20% 时提醒我", isOn: $lowBatteryAlert)

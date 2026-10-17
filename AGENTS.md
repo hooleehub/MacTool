@@ -41,7 +41,7 @@ swift scripts/make-icon.swift   # 重新生成 AppIcon
 
 - UI 文案用中文;标识符用英文
 - 清理操作一律走 `FileManager.trashItem`(移入废纸篓),不可直接 `removeItem`
-- 服务层为 `@Observable @MainActor` 类,通过 `.environment(...)` 注入;`AppSettings` 是 `ObservableObject`
+- 服务层为 `@Observable @MainActor` 类,通过 `.environment(...)` 注入(含 `AppSettings`);Mach/IOKit 采样放后台(`MetricsSampler` actor / `BatteryReader`),主线程只 `apply` 快照
 - 未启用 App Sandbox(需要访问系统指标与用户库目录);签名为本地运行(ad-hoc)
 - 菜单栏 label(`MenuBarExtra` label)只支持单行文本、忽略字体和内嵌图片,自定义排版需用 `ImageRenderer` 渲染成 `isTemplate` 图片(见 `MenuBarMetricsStrip`)
 - 面板(MenuBarExtra .window)失去焦点就会收起:**不要用 `confirmationDialog` / `.alert`**,二次确认用内联的 `ConfirmBar`

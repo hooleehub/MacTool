@@ -1,13 +1,14 @@
 import SwiftUI
 
 struct SettingsView: View {
-    @EnvironmentObject private var settings: AppSettings
+    @Environment(AppSettings.self) private var settings
     @Environment(ClipboardStore.self) private var clipboard
     @AppStorage(ClipboardHotKey.storageKey) private var hotKey = ClipboardHotKey.defaultValue
     @AppStorage(ClipboardPanelController.autoPasteKey) private var autoPaste = true
     @State private var accessibilityTrusted = ClipboardPanelController.accessibilityTrusted()
 
     var body: some View {
+        @Bindable var settings = settings
         @Bindable var clipboard = clipboard
 
         Form {
@@ -18,6 +19,7 @@ struct SettingsView: View {
                 Picker("呼出快捷键", selection: $hotKey) {
                     ForEach(ClipboardHotKey.allCases) { Text($0.title).tag($0) }
                 }
+                .pickerStyle(.menu)
                 .onChange(of: hotKey) { _, preset in GlobalHotKey.shared.apply(preset) }
                 Toggle("选中后自动粘贴到当前应用", isOn: $autoPaste)
                     .onChange(of: autoPaste) { _, enabled in
@@ -97,10 +99,12 @@ private struct CaptureSettingsSection: View {
             Picker("区域截图快捷键", selection: $hotKey) {
                 ForEach(ScreenshotHotKey.allCases) { Text($0.title).tag($0) }
             }
+            .pickerStyle(.menu)
             .onChange(of: hotKey) { _, preset in GlobalHotKey.shared.apply(preset) }
             Picker("截图后", selection: $afterAction) {
                 ForEach(CaptureAfterAction.allCases) { Text($0.title).tag($0) }
             }
+            .pickerStyle(.menu)
             LabeledContent("保存位置") {
                 HStack {
                     Text((CaptureActions.saveFolder.path as NSString).abbreviatingWithTildeInPath)
