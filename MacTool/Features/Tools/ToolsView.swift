@@ -1,68 +1,25 @@
 import SwiftUI
 
+/// 工具页：聚焦深度效率工具（截图与贴图、定时防休眠、系统维护、剪贴板历史），与工作台形成互补而不重复堆砌
 struct ToolsView: View {
+    @Environment(ModuleRegistry.self) private var modules
     @Environment(ToolService.self) private var tools
     @State private var confirmEmptyTrash = false
 
     var body: some View {
-        @Bindable var tools = tools
-
         ScrollView {
             VStack(spacing: 10) {
-                CaptureSection()
-
-                GroupBox {
-                    VStack(spacing: 4) {
-                        actionRow("锁屏", systemImage: "lock.display") {
-                            tools.lockScreen()
-                        }
-                        Divider()
-                        actionRow("擦屏模式", systemImage: "sparkles") {
-                            ScreenCleanController.shared.show()
-                        }
-                        .help("全屏显示纯色,方便擦拭屏幕和键盘;Esc 退出")
-                        Divider()
-                        actionRow("切换深色模式", systemImage: "moon.circle") {
-                            tools.toggleDarkMode()
-                        }
-                        Divider()
-                        actionRow(tools.hiddenFiles ? "隐藏 Finder 隐藏文件" : "显示 Finder 隐藏文件",
-                                  systemImage: tools.hiddenFiles ? "eye.slash" : "eye") {
-                            tools.toggleHiddenFiles()
-                        }
-                        Divider()
-                        actionRow(tools.desktopIcons ? "隐藏桌面图标" : "显示桌面图标",
-                                  systemImage: tools.desktopIcons ? "menubar.dock.rectangle" : "macwindow.on.rectangle") {
-                            tools.toggleDesktopIcons()
-                        }
-                        Divider()
-                        actionRow(tools.ejecting ? "正在推出…" : "推出所有外置磁盘", systemImage: "eject") {
-                            tools.ejectAll()
-                        }
-                        .disabled(tools.ejecting)
-                        Divider()
-                        HStack(spacing: 12) {
-                            Label("重启", systemImage: "arrow.clockwise")
-                            Spacer()
-                            Button("程序坞") { tools.restartDock() }
-                            Button("访达") { tools.restartFinder() }
-                        }
-                        .font(.callout)
-                        .buttonStyle(.borderless)
-                        .padding(.vertical, 2)
-                        Divider()
-                        actionRow(tools.emptyingTrash ? "正在清倒废纸篓…" : "清空废纸篓", systemImage: "trash.slash", tint: .red) {
-                            withAnimation { confirmEmptyTrash = true }
-                        }
-                        .disabled(tools.emptyingTrash)
-                    }
-                } label: {
-                    Label("快捷操作", systemImage: "bolt")
+                if modules.isEnabled(.capture) {
+                    CaptureSection()
                 }
+
+                caffeinateCard
+
+                maintenanceCard
 
                 if confirmEmptyTrash {
                     ConfirmBar(
-                        message: "废纸篓中的所有文件将被永久删除,无法恢复。",
+                        message: "废纸篓中的所有文件将被永久删除，无法恢复。",
                         confirmTitle: "清空废纸篓",
                         onConfirm: {
                             withAnimation { confirmEmptyTrash = false }
@@ -73,79 +30,134 @@ struct ToolsView: View {
                 }
 
                 if let message = tools.message {
-                    Text(message)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 4)
+                    StatusBanner(text: message)
                 }
 
-                caffeinateCard
-
-                ClipboardSection()
+                if modules.isEnabled(.clipboard) {
+                    ClipboardSection()
+                }
             }
-            .padding(10)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
         }
     }
+
+    // MARK: - 定时防休眠（胶囊时长直选 + mini switch）
 
     private var caffeinateCard: some View {
         @Bindable var tools = tools
-        return GroupBox {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    if tools.caffeinating {
-                        if let until = tools.caffeinateUntil {
-                            Text("将在 \(until, style: .time) 结束(剩余 \(until, style: .timer))")
-                        } else {
-                            Text("已开启,直到手动关闭")
-                        }
+        return BentoCard("防休眠", systemImage: tools.caffeinating ? "cup.and.saucer.fill" : "cup.and.saucer", iconTint: AppPalette.warning) {
+            if tools.caffeinating {
+                HStack(spacing: 6) {
+                    PillBadge(text: "运行中", tint: AppPalette.healthy)
+                    Button("关闭") { tools.stopCaffeinate() }
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(AppPalette.danger)
+                }
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: 9) {
+                if tools.caffeinating {
+                    if let until = tools.caffeinateUntil {
+                        Text("将在 \(until, style: .time) 结束（剩余 \(until, style: .timer)）")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
                     } else {
-                        Text("阻止 Mac 自动进入睡眠")
+                        Text("持续防休眠中，直到手动关闭")
+                            .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
-                    Spacer()
-                    if tools.caffeinating {
-                        Button("关闭") { tools.stopCaffeinate() }
-                    } else {
-                        Menu("开启") {
-                            ForEach(CaffeinateDuration.allCases) { duration in
-                                Button(duration.title) { tools.startCaffeinate(duration) }
+                } else {
+                    HStack(spacing: 6) {
+                        ForEach(CaffeinateDuration.allCases) { duration in
+                            Button {
+                                tools.startCaffeinate(duration)
+                            } label: {
+                                Text(duration.title)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .padding(.horizontal, 4)
+                                    .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    .contentShape(Rectangle())
                             }
+                            .buttonStyle(SubtleHoverButtonStyle(cornerRadius: 7))
                         }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
                     }
                 }
-                .font(.callout)
-                Toggle("保持屏幕常亮", isOn: $tools.keepDisplayOn)
-                    .font(.caption)
-                    .toggleStyle(.checkbox)
-                    .help("关闭后只阻止系统睡眠(下载、编译不中断),屏幕仍按设置熄灭")
-            }
-        } label: {
-            HStack {
-                Label("防休眠", systemImage: tools.caffeinating ? "cup.and.saucer.fill" : "cup.and.saucer")
-                if tools.caffeinating {
-                    Circle().fill(.green).frame(width: 6, height: 6)
-                }
+
+                SubtleDivider()
+
+                CompactSwitchRow(
+                    title: "保持屏幕常亮",
+                    subtitle: "关闭后仅阻止系统休眠，屏幕仍按设置熄灭",
+                    isOn: $tools.keepDisplayOn
+                )
             }
         }
     }
 
-    private func actionRow(_ title: String, systemImage: String, tint: Color = .primary, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Label(title, systemImage: systemImage)
-                    .foregroundStyle(tint)
+    // MARK: - 系统维护（精简去重，统一控件语言）
+
+    private var maintenanceCard: some View {
+        BentoCard("系统维护", systemImage: "slider.horizontal.3", iconTint: AppPalette.accent, padding: 12, spacing: 9) {
+            CompactSwitchRow(
+                title: "显示访达隐藏文件",
+                isOn: Binding(
+                    get: { tools.hiddenFiles },
+                    set: { _ in tools.toggleHiddenFiles() }
+                )
+            )
+            SubtleDivider()
+            CompactSwitchRow(
+                title: "显示桌面图标",
+                isOn: Binding(
+                    get: { tools.desktopIcons },
+                    set: { _ in tools.toggleDesktopIcons() }
+                )
+            )
+            SubtleDivider()
+            HStack(spacing: 8) {
+                Text("重启系统服务")
+                    .font(.system(size: 12.5))
                 Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                pillAction("程序坞") { tools.restartDock() }
+                pillAction("访达") { tools.restartFinder() }
             }
-            .font(.callout)
-            .contentShape(Rectangle())
+            SubtleDivider()
+            HStack(spacing: 8) {
+                Text("废纸篓")
+                    .font(.system(size: 12.5))
+                Spacer()
+                Button {
+                    withAnimation { confirmEmptyTrash = true }
+                } label: {
+                    Text(tools.emptyingTrash ? "清空中…" : "清空废纸篓")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(AppPalette.danger)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(AppPalette.danger.opacity(0.10), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(tools.emptyingTrash)
+            }
         }
-        .buttonStyle(.plain)
-        .padding(.vertical, 2)
+    }
+
+    private func pillAction(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(Color.primary.opacity(0.06), in: Capsule())
+        }
+        .buttonStyle(SubtleHoverButtonStyle(cornerRadius: 10))
     }
 }

@@ -12,154 +12,164 @@ struct BatteryView: View {
         ScrollView {
             VStack(spacing: 10) {
                 if battery.supported {
-                    overviewCard
-                    healthCard
-                    detailCard
-                    careCard
+                    heroCard
+                    detailsAndCareCard
                 } else if bluetooth.loaded && bluetooth.devices.isEmpty {
                     ContentUnavailableView(
                         "未检测到电池",
                         systemImage: "battery.0percent",
-                        description: Text("此 Mac 可能没有内置电池,或权限受限。")
+                        description: Text("此 Mac 可能没有内置电池，或权限受限。")
                     )
                 }
                 if !bluetooth.devices.isEmpty {
                     bluetoothCard
                 }
                 if battery.supported {
-                    notifyCard
+                    alertsCard
                 }
             }
-            .padding(10)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
         }
         .onAppear { bluetooth.start() }
         .onDisappear { bluetooth.stop() }
     }
 
+    // MARK: - 电池状态 Hero 卡（整合核心三项指标）
+
+    private var heroCard: some View {
+        let fraction = Double(battery.percent) / 100
+        let tint: Color = battery.percent < 20 ? AppPalette.danger : AppPalette.healthy
+
+        return BentoCard(padding: 14, spacing: 12) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(battery.percentText)
+                        .font(.system(size: 32, weight: .bold).monospacedDigit())
+                    Text(battery.statusText)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if let timeText = battery.timeToFullMin.map({ "充满约 \(formatMinutes($0))" })
+                    ?? battery.timeToEmptyMin.map({ "可用约 \(formatMinutes($0))" }) {
+                    PillBadge(text: timeText, tint: tint)
+                } else {
+                    PillBadge(text: battery.chargePolicy.text, tint: tint)
+                }
+            }
+
+            MetricMeter(fraction: fraction, color: tint, height: 7)
+
+            SubtleDivider()
+
+            HStack(spacing: 0) {
+                heroStat(
+                    label: "健康度",
+                    value: battery.healthPercent.map { String(format: "%.0f%%", $0) } ?? "--"
+                )
+                heroStat(
+                    label: "循环次数",
+                    value: battery.cycleCount.map { "\($0) 次" } ?? "--"
+                )
+                heroStat(
+                    label: battery.isCharging ? "充电功率" : "实时功率",
+                    value: battery.wattageW.map { String(format: "%.1f W", $0) } ?? "--"
+                )
+            }
+        }
+    }
+
+    private func heroStat(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.primary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: - 详情与电池保养（合二为一，告别碎片化）
+
+    private var detailsAndCareCard: some View {
+        BentoCard("详情与保养", systemImage: "leaf.fill", iconTint: AppPalette.healthy, padding: 12, spacing: 8) {
+            Button("电池设置") {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.battery") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            .buttonStyle(.borderless)
+            .font(.system(size: 11))
+            .foregroundStyle(AppPalette.accent)
+        } content: {
+            VStack(spacing: 5) {
+                row("充电策略", battery.chargePolicy.text)
+                optionalRow("已持续插电", battery.acDurationText)
+                row("容量", capacitySummary)
+                optionalRow("电压", battery.voltageV.map { String(format: "%.2f V", $0) })
+                optionalRow("电池温度", battery.temperatureC.map { String(format: "%.1f ℃", $0) })
+                optionalRow("电源适配器", battery.adapterWattage.map { "\($0) W" })
+            }
+
+            if !battery.careTips.isEmpty {
+                SubtleDivider()
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(battery.careTips) { tip in
+                        Label(tip.text, systemImage: tip.icon)
+                            .font(.system(size: 11))
+                            .foregroundStyle(tip.warning ? AppPalette.warning : .secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private var capacitySummary: String? {
+        guard let max = battery.maxCapacity, let design = battery.designCapacity else { return nil }
+        return "\(max) / \(design) mAh"
+    }
+
+    // MARK: - 蓝牙设备
+
     private var bluetoothCard: some View {
-        GroupBox {
+        BentoCard("蓝牙设备", systemImage: "wave.3.right", iconTint: AppPalette.performance) {
             VStack(spacing: 6) {
                 ForEach(bluetooth.devices) { device in
                     HStack(spacing: 8) {
                         Image(systemName: device.symbolName)
-                            .frame(width: 20)
+                            .frame(width: 18)
                             .foregroundStyle(.secondary)
                         Text(device.name)
+                            .font(.system(size: 12.5))
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Spacer()
                         ForEach(device.levels.indices, id: \.self) { index in
                             let level = device.levels[index]
-                            HStack(spacing: 2) {
-                                if let label = level.label {
-                                    Text(label).foregroundStyle(.secondary)
-                                }
-                                Text("\(level.percent)%")
-                                    .monospacedDigit()
-                                    .foregroundStyle(level.percent <= 20 ? .red : .primary)
-                            }
+                            PillBadge(
+                                text: [level.label, "\(level.percent)%"].compactMap { $0 }.joined(separator: " "),
+                                tint: level.percent <= 20 ? AppPalette.danger : .secondary
+                            )
                         }
                     }
-                    .font(.callout)
                 }
             }
-            .frame(maxWidth: .infinity)
-        } label: {
-            Label("蓝牙设备", systemImage: "wave.3.right")
         }
     }
 
-    private var overviewCard: some View {
-        GroupBox {
-            HStack(spacing: 14) {
-                Image(systemName: battery.symbolName)
-                    .font(.system(size: 34))
-                    .foregroundStyle(battery.isCharging ? .green : .primary)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(battery.percentText)
-                        .font(.title.monospacedDigit().bold())
-                    Text(battery.statusText)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-            }
-        } label: {
-            Label("状态", systemImage: "bolt.batteryblock")
-        }
-    }
+    // MARK: - 统一提醒开关（全部采用 mini switch，告别原生方框 checkbox）
 
-    private var healthCard: some View {
-        GroupBox {
-            VStack(spacing: 4) {
-                row("循环次数", battery.cycleCount.map { count in
-                    battery.designCycleCount.map { "\(count) / \($0) 次" } ?? "\(count) 次"
-                })
-                row("电池健康度", battery.healthPercent.map { String(format: "%.0f%%", $0) })
-                row("设计容量", battery.designCapacity.map { "\($0) mAh" })
-                row("当前最大容量", battery.maxCapacity.map { "\($0) mAh" })
-            }
-            .frame(maxWidth: .infinity)
-        } label: {
-            Label("健康", systemImage: "heart.text.square")
-        }
-    }
-
-    private var detailCard: some View {
-        GroupBox {
-            VStack(spacing: 4) {
-                optionalRow("电池温度", battery.temperatureC.map { String(format: "%.1f ℃", $0) })
-                optionalRow("电压", battery.voltageV.map { String(format: "%.2f V", $0) })
-                optionalRow(battery.isCharging ? "充电功率" : "放电功率", battery.wattageW.map { String(format: "%.1f W", $0) })
-                optionalRow("电源适配器", battery.adapterWattage.map { "\($0) W" })
-                optionalRow("充满还需", battery.timeToFullMin.map(formatMinutes))
-                optionalRow("预计可用", battery.timeToEmptyMin.map(formatMinutes))
-            }
-            .frame(maxWidth: .infinity)
-        } label: {
-            Label("详情", systemImage: "info.circle")
-        }
-    }
-
-    private var careCard: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 6) {
-                row("充电策略", battery.chargePolicy.text)
-                optionalRow("已持续插电", battery.acDurationText)
-                ForEach(battery.careTips) { tip in
-                    Label(tip.text, systemImage: tip.icon)
-                        .font(.caption)
-                        .foregroundStyle(tip.warning ? .orange : .secondary)
-                }
-                Toggle("电池温度高于 40℃ 时提醒我", isOn: $batteryTempAlert)
-                    .font(.callout)
-                HStack {
-                    Spacer()
-                    Button("打开电池设置") {
-                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.battery") {
-                            NSWorkspace.shared.open(url)
-                        }
-                    }
-                    .controlSize(.small)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } label: {
-            Label("电池保养", systemImage: "leaf")
-        }
-    }
-
-    private var notifyCard: some View {
+    private var alertsCard: some View {
         @Bindable var settings = settings
-        return GroupBox {
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle("充电到 80% 时提醒我", isOn: $settings.batteryNotifyAt80)
-                Toggle("电量低于 20% 时提醒我", isOn: $lowBatteryAlert)
-            }
-            .font(.callout)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } label: {
-            Label("电量提醒", systemImage: "bell.badge")
+        return BentoCard("智能提醒", systemImage: "bell.badge", iconTint: AppPalette.warning, padding: 12, spacing: 9) {
+            CompactSwitchRow(title: "充电到 80% 时提醒", isOn: $settings.batteryNotifyAt80)
+            SubtleDivider()
+            CompactSwitchRow(title: "电量低于 20% 时提醒", isOn: $lowBatteryAlert)
+            SubtleDivider()
+            CompactSwitchRow(title: "电池温度高于 40℃ 时提醒", isOn: $batteryTempAlert)
         }
     }
 
@@ -172,10 +182,9 @@ struct BatteryView: View {
                 .foregroundStyle(value == nil ? .tertiary : .primary)
                 .monospacedDigit()
         }
-        .font(.callout)
+        .font(.system(size: 12))
     }
 
-    /// 读不到的数据(机型不支持/当前状态无意义)直接不显示
     @ViewBuilder
     private func optionalRow(_ name: String, _ value: String?) -> some View {
         if let value {

@@ -4,19 +4,46 @@
 
 ![macOS 15+](https://img.shields.io/badge/macOS-15%2B-blue)
 
+## 1.0 新功能
+
+- **操作搜索**：打开菜单栏面板后，点「搜索操作」或按 ⌘K。支持中英文关键词，可用方向键选择、回车执行，Esc 返回。
+- **简洁工作台**：保留一行常用操作，低频工具放进「更多」，把首屏空间留给暂存架。
+- **暂存架搜索**：按文件名或扩展名筛选。筛选时，批量操作只处理可见范围内的文件，避免把不相关的文件一起打包或移除。
+
 ## 截图
 
-菜单栏(指标可自由组合):
+截图中的系统指标、进程和文件为演示数据。更新截图时，在项目根目录运行：
+
+```bash
+./scripts/screenshots.sh            # 生成到临时目录，并打印预览路径
+./scripts/screenshots.sh --publish  # 确认预览后，重新生成并更新 Screenshots/ 中的示例图
+```
+
+普通测试只检查已有截图，不会生成或覆盖图片。
+
+菜单栏（指标可自由组合）：
 
 ![菜单栏](Screenshots/menubar.png)
 
-| 监控 | 电池 |
+| 工作台 | 监控 |
 |:---:|:---:|
-| ![监控](Screenshots/monitor.png) | ![电池](Screenshots/battery.png) |
-| **清理** | **工具** |
-| ![清理](Screenshots/cleaner.png) | ![工具](Screenshots/tools.png) |
+| ![工作台](Screenshots/workbench.png) | ![监控](Screenshots/monitor.png) |
+| **电池** | **清理** |
+| ![电池](Screenshots/battery.png) | ![清理](Screenshots/cleaner.png) |
 
 ## 功能
+
+**悬停工作台**
+
+- 鼠标悬停在菜单栏图标上可自动展开，移开自动收起；也可在设置中关闭悬停展开
+- 点击图标则固定展开,再点/点外面/Esc 关闭
+- 工作台首屏用一行显示 CPU、内存、网速和电量，把更多空间留给快捷操作与文件暂存架
+
+**文件暂存架**
+
+- 把文件拖到菜单栏图标(或面板里的暂存架)临时存放,用的时候再拖走
+- 只存引用不动原文件;截图可自动入架(设置里开关)
+- 点击打开、右键在访达中显示/拷贝/移除;重启后保留
 
 **菜单栏实时指标**(可自由组合)
 
@@ -45,7 +72,8 @@
 - 垃圾扫描:用户缓存、日志、Xcode DerivedData / 设备支持文件、模拟器缓存、npm 缓存
 - 应用卸载:拖入 App,扫描 `~/Library` 残留,连同应用一起移入废纸篓(可恢复)
 - 大文件查找
-- 所有删除都走废纸篓,不会直接抹掉文件
+- 可从「清理」打开独立管理窗口，查看应用、Homebrew、开发环境和磁盘空间
+- 通过垃圾清理、应用卸载或大文件清理移除的文件会移入废纸篓
 
 **工具**
 
@@ -54,7 +82,7 @@
 - 显示隐藏文件、隐藏桌面图标、深色模式切换、推出所有外置磁盘、重启程序坞/访达
 - 防休眠:可定时(30 分钟 ~ 5 小时),可选仅阻止系统睡眠(退出自动恢复)
 - 清空废纸篓(经访达执行,含外接磁盘)
-- 剪贴板历史:文本/文件/图片,搜索、置顶;全局快捷键(默认 ⇧⌘V)呼出弹窗,选中自动粘贴(需辅助功能权限);可选保存到磁盘
+- 剪贴板历史:文本/文件/图片,搜索、置顶;全局快捷键(默认 ⇧⌘V)呼出弹窗,选中自动粘贴(需辅助功能权限);可选把文本、文件记录和图片历史保存到磁盘
 
 ## 安装
 
@@ -62,7 +90,7 @@
 
 1. 打开 DMG,把 **MacTool** 拖进"应用程序"文件夹
 2. 首次打开如被 Gatekeeper 拦截:系统设置 → 隐私与安全性 → 找到 MacTool → **仍要打开**
-3. 应用出现在菜单栏(顶部右侧),点击图标打开面板
+3. 应用出现在菜单栏(顶部右侧),鼠标悬停或点击图标打开面板
 
 > 安装包为 ad-hoc 签名,首次打开需手动放行一次,属正常现象。
 
@@ -80,9 +108,11 @@
 
 ## 从源码构建
 
+MacTool 支持 macOS 15 及以上。建议使用 Xcode 27.2（已验证的构建环境）；工程采用文件夹同步。
+
 ```bash
-# 需要 Xcode 15+
-xcodebuild -project MacTool.xcodeproj -scheme MacTool build
+# 构建 Debug 版本
+xcodebuild -project MacTool.xcodeproj -scheme MacTool -configuration Debug build
 
 # 测试
 xcodebuild -project MacTool.xcodeproj -scheme MacTool test
@@ -91,11 +121,12 @@ xcodebuild -project MacTool.xcodeproj -scheme MacTool test
 ./scripts/package.sh
 ```
 
-也可以直接用 Xcode 打开 `MacTool.xcodeproj`,Cmd+R 运行。
+也可用 Xcode 打开 `MacTool.xcodeproj`，按 ⌘R 运行。
 
 ## 技术要点
 
-- `MenuBarExtra`(.window 样式)面板 + `Settings` 场景
+- 使用 AppKit 的 `NSStatusItem` 和自定义面板承载 SwiftUI 界面，设置使用独立窗口。
+- 「设置 → 模块」可按需关闭功能；支持导入、导出设置（不含剪贴板历史）。
 - Mach host APIs 采集 CPU / 内存,IOKit 读取电池
 - 菜单栏 label 由 `ImageRenderer` 渲染为单张图片(系统文本 label 忽略字号)
 - `caffeinate -w <pid>` 防休眠绑定进程生命周期

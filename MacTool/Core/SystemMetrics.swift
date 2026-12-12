@@ -22,9 +22,22 @@ struct CPUSample: Equatable {
     var nice: UInt64
 }
 
+/// 按需采样范围：面板收起时仅采集菜单栏与告警真正需要的维度，显著降低后台 IOKit/sysctl 开销
+struct SamplingScope: OptionSet, Sendable, Equatable {
+    let rawValue: UInt8
+
+    static let cpu     = SamplingScope(rawValue: 1 << 0)
+    static let gpu     = SamplingScope(rawValue: 1 << 1)
+    static let memory  = SamplingScope(rawValue: 1 << 2)
+    static let disk    = SamplingScope(rawValue: 1 << 3)
+    static let network = SamplingScope(rawValue: 1 << 4)
+    static let full: SamplingScope = [.cpu, .gpu, .memory, .disk, .network]
+}
+
 /// 一次后台采样的结果,回主线程再写入 Observable 属性
 struct MetricsSnapshot: Sendable {
     let now: Date
+    let scope: SamplingScope
     let cpuUsage: Double
     let cpuUser: Double
     let cpuSystem: Double
@@ -81,36 +94,37 @@ actor MetricsSampler {
     /// 首次采样只有计数器没有差值,CPU 等保持上一帧对外可见值
     private var last: MetricsSnapshot?
 
-    func sample() -> MetricsSnapshot {
+    func sample(scope: SamplingScope = .full) -> MetricsSnapshot {
         let now = Date()
-        let cpu = sampleCPU()
-        let gpu = sampleGPU()
-        let mem = sampleMemory()
-        let disk = sampleDisk(now)
-        let net = sampleNetwork(now)
         let previous = last
+        let cpu = scope.contains(.cpu) ? sampleCPU() : nil
+        let gpu = scope.contains(.gpu) ? sampleGPU() : previous?.gpuUsage
+        let mem = scope.contains(.memory) ? sampleMemory() : nil
+        let disk = scope.contains(.disk) ? sampleDisk(now) : nil
+        let net = scope.contains(.network) ? sampleNetwork(now) : nil
         let snap = MetricsSnapshot(
             now: now,
-            cpuUsage: cpu.ready ? cpu.usage : (previous?.cpuUsage ?? 0),
-            cpuUser: cpu.ready ? cpu.user : (previous?.cpuUser ?? 0),
-            cpuSystem: cpu.ready ? cpu.system : (previous?.cpuSystem ?? 0),
-            perCore: cpu.ready ? cpu.perCore : (previous?.perCore ?? []),
-            loadAverage: cpu.loadAverage,
+            scope: scope,
+            cpuUsage: (cpu?.ready == true ? cpu?.usage : nil) ?? (previous?.cpuUsage ?? 0),
+            cpuUser: (cpu?.ready == true ? cpu?.user : nil) ?? (previous?.cpuUser ?? 0),
+            cpuSystem: (cpu?.ready == true ? cpu?.system : nil) ?? (previous?.cpuSystem ?? 0),
+            perCore: (cpu?.ready == true ? cpu?.perCore : nil) ?? (previous?.perCore ?? []),
+            loadAverage: cpu?.loadAverage ?? (previous?.loadAverage ?? []),
             gpuUsage: gpu,
-            memUsed: mem.used,
-            memApp: mem.app,
-            memWired: mem.wired,
-            memCompressed: mem.compressed,
-            swapUsed: mem.swap,
-            diskUsed: disk.used,
-            diskTotal: disk.total,
-            diskReadBps: disk.readBps,
-            diskWriteBps: disk.writeBps,
-            netDownBps: net.downBps,
-            netUpBps: net.upBps,
-            netTotalDown: net.totalDown,
-            netTotalUp: net.totalUp,
-            localIP: net.localIP
+            memUsed: mem?.used ?? (previous?.memUsed ?? 0),
+            memApp: mem?.app ?? (previous?.memApp ?? 0),
+            memWired: mem?.wired ?? (previous?.memWired ?? 0),
+            memCompressed: mem?.compressed ?? (previous?.memCompressed ?? 0),
+            swapUsed: mem?.swap ?? (previous?.swapUsed ?? 0),
+            diskUsed: disk?.used ?? (previous?.diskUsed ?? 0),
+            diskTotal: disk?.total ?? (previous?.diskTotal ?? 0),
+            diskReadBps: disk?.readBps ?? (previous?.diskReadBps ?? 0),
+            diskWriteBps: disk?.writeBps ?? (previous?.diskWriteBps ?? 0),
+            netDownBps: net?.downBps ?? (previous?.netDownBps ?? 0),
+            netUpBps: net?.upBps ?? (previous?.netUpBps ?? 0),
+            netTotalDown: net?.totalDown ?? (previous?.netTotalDown ?? 0),
+            netTotalUp: net?.totalUp ?? (previous?.netTotalUp ?? 0),
+            localIP: net?.localIP ?? previous?.localIP
         )
         last = snap
         return snap
@@ -371,16 +385,27 @@ final class SystemMetrics {
     private(set) var fetchingPublicIP = false
 
     private var task: Task<Void, Never>?
+    private let sampler = MetricsSampler()
     private let historyLimit = 90
     /// 截图/测试用的临时实例不发通知
     private let alertsEnabled: Bool
+    /// 由宿主注入按需采样策略；默认全量（测试/截图无须额外配置）
+    @ObservationIgnored var scopeProvider: (() -> SamplingScope)?
 
     init(alertsEnabled: Bool = true) {
         self.alertsEnabled = alertsEnabled
+        #if MACTOOL_SCREENSHOTS
+        for sample in ScreenshotSamples.metrics { apply(sample) }
+        #endif
     }
 
+    #if MACTOOL_SCREENSHOTS
+    var memTotal: UInt64 { ScreenshotSamples.memory }
+    var uptime: TimeInterval { 18_900 }
+    #else
     var memTotal: UInt64 { ProcessInfo.processInfo.physicalMemory }
     var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    #endif
     var cpuPercentText: String { Self.percent(cpuUsage) }
     var memPercentText: String { Self.percent(memFraction) }
     var gpuPercentText: String { gpuUsage.map(Self.percent) ?? "--" }
@@ -395,14 +420,31 @@ final class SystemMetrics {
 
     func start() {
         guard task == nil else { return }
-        let sampler = MetricsSampler()
+        let sampler = self.sampler
         task = Task { [weak self] in
             while !Task.isCancelled {
-                let snap = await sampler.sample()
-                guard let self, !Task.isCancelled else { return }
-                self.apply(snap)
+                let scope = self?.scopeProvider?() ?? .full
+                if !scope.isEmpty {
+                    let snap = await sampler.sample(scope: scope)
+                    guard let self, !Task.isCancelled else { return }
+                    self.apply(snap)
+                }
                 try? await Task.sleep(for: .seconds(AppSettings.refreshIntervalValue))
             }
+        }
+    }
+
+    func stop() {
+        task?.cancel()
+        task = nil
+    }
+
+    /// 面板刚展开时立即补采一次全量数据，避免用户看到旧缓存
+    func sampleNow(scope: SamplingScope = .full) {
+        let sampler = self.sampler
+        Task { [weak self] in
+            let snap = await sampler.sample(scope: scope)
+            self?.apply(snap)
         }
     }
 
@@ -440,12 +482,18 @@ final class SystemMetrics {
         netTotalUp = snap.netTotalUp
         localIP = snap.localIP
 
-        append(&cpuHistory, MetricPoint(time: snap.now, value: snap.cpuUsage * 100))
-        append(&memHistory, MetricPoint(time: snap.now, value: memFraction * 100))
-        if let gpuUsage = snap.gpuUsage {
+        if snap.scope.contains(.cpu) {
+            append(&cpuHistory, MetricPoint(time: snap.now, value: snap.cpuUsage * 100))
+        }
+        if snap.scope.contains(.memory) {
+            append(&memHistory, MetricPoint(time: snap.now, value: memFraction * 100))
+        }
+        if snap.scope.contains(.gpu), let gpuUsage = snap.gpuUsage {
             append(&gpuHistory, MetricPoint(time: snap.now, value: gpuUsage * 100))
         }
-        append(&netHistory, NetPoint(time: snap.now, down: snap.netDownBps, up: snap.netUpBps))
+        if snap.scope.contains(.network) {
+            append(&netHistory, NetPoint(time: snap.now, down: snap.netDownBps, up: snap.netUpBps))
+        }
         if alertsEnabled {
             AlertMonitor.shared.check(cpuUsage: cpuUsage, memFraction: memFraction, diskUsed: diskUsed, diskTotal: diskTotal)
         }

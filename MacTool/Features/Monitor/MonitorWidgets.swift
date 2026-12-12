@@ -5,23 +5,18 @@ struct MonitorCard<Content: View>: View {
     let title: String
     let systemImage: String
     let value: String?
+    var iconTint: Color = AppPalette.accent
     @ViewBuilder let content: Content
 
     var body: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 8) {
-                content
+        BentoCard(title, systemImage: systemImage, iconTint: iconTint, padding: 12, spacing: 9) {
+            if let value {
+                Text(value)
+                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.primary)
             }
-            .padding(.top, 2)
-        } label: {
-            HStack {
-                Label(title, systemImage: systemImage)
-                Spacer()
-                if let value {
-                    Text(value)
-                        .font(.callout.monospacedDigit().bold())
-                }
-            }
+        } content: {
+            content
         }
     }
 }
@@ -33,11 +28,11 @@ struct StatText: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 6, height: 6)
+            Circle().fill(color).frame(width: 5.5, height: 5.5)
             Text(label).foregroundStyle(.secondary)
-            Text(value).monospacedDigit()
+            Text(value).monospacedDigit().foregroundStyle(.primary)
         }
-        .font(.caption)
+        .font(.system(size: 11))
     }
 }
 
@@ -85,19 +80,26 @@ struct UsageChart: View {
     var body: some View {
         Chart(points) { point in
             AreaMark(x: .value("时间", point.time), y: .value("占用", point.value))
-                .foregroundStyle(color.opacity(0.2))
+                .foregroundStyle(
+                    LinearGradient(
+                        colors: [color.opacity(0.24), color.opacity(0.02)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
             LineMark(x: .value("时间", point.time), y: .value("占用", point.value))
                 .foregroundStyle(color)
-                .lineStyle(StrokeStyle(lineWidth: 1.2))
+                .lineStyle(StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
         }
         .chartYScale(domain: 0...100)
         .chartXAxis(.hidden)
         .chartYAxis {
-            AxisMarks(values: [0, 50, 100]) { _ in
-                AxisGridLine().foregroundStyle(.quaternary)
+            AxisMarks(values: [50]) { _ in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 3]))
+                    .foregroundStyle(.primary.opacity(0.08))
             }
         }
-        .frame(height: 50)
+        .frame(height: 46)
     }
 }
 
@@ -121,13 +123,13 @@ struct NetworkChart: View {
         Chart(samples) { sample in
             LineMark(x: .value("时间", sample.time), y: .value("速率", sample.value))
                 .foregroundStyle(by: .value("方向", sample.kind))
-                .lineStyle(StrokeStyle(lineWidth: 1.2))
+                .lineStyle(StrokeStyle(lineWidth: 1.4, lineCap: .round))
         }
-        .chartForegroundStyleScale(["下载": Color.green, "上传": Color.blue])
+        .chartForegroundStyleScale(["下载": AppPalette.healthy, "上传": AppPalette.performance])
         .chartLegend(.hidden)
         .chartXAxis(.hidden)
         .chartYAxis(.hidden)
-        .frame(height: 44)
+        .frame(height: 42)
     }
 }
 
@@ -140,23 +142,23 @@ struct CoreBars: View {
                 GeometryReader { geo in
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
-                        RoundedRectangle(cornerRadius: 1.5)
-                            .fill(color(values[index]))
-                            .frame(height: max(1.5, geo.size.height * values[index]))
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .fill(color(values[index]).gradient)
+                            .frame(height: max(2, geo.size.height * values[index]))
                     }
                 }
-                .background(RoundedRectangle(cornerRadius: 1.5).fill(.quaternary.opacity(0.5)))
+                .background(RoundedRectangle(cornerRadius: 2, style: .continuous).fill(Color.primary.opacity(0.06)))
             }
         }
-        .frame(height: 26)
+        .frame(height: 22)
         .help("每个核心的占用")
     }
 
     private func color(_ usage: Double) -> Color {
         switch usage {
-        case ..<0.5: return .blue
-        case ..<0.8: return .orange
-        default: return .red
+        case ..<0.5: return AppPalette.performance
+        case ..<0.8: return AppPalette.warning
+        default: return AppPalette.danger
         }
     }
 }
@@ -168,9 +170,11 @@ struct ProcessList: View {
     let onTerminate: (ProcessEntry) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 4) {
+            SubtleDivider()
+                .padding(.vertical, 2)
             Text(title)
-                .font(.caption2)
+                .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(.tertiary)
             if entries.isEmpty {
                 Text("读取中…")
@@ -186,6 +190,7 @@ struct ProcessList: View {
                             .frame(width: 14, height: 14)
                     } else {
                         Image(systemName: "terminal")
+                            .font(.system(size: 10))
                             .frame(width: 14, height: 14)
                             .foregroundStyle(.secondary)
                     }
@@ -197,12 +202,13 @@ struct ProcessList: View {
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
-                .font(.caption)
+                .font(.system(size: 11.5))
+                .padding(.vertical, 1)
                 .contentShape(Rectangle())
                 .contextMenu {
                     Button("结束进程 \(info?.name ?? entry.name)") { onTerminate(entry) }
                 }
-                .help("右键可结束进程(PID \(entry.pid))")
+                .help("右键可结束进程 (PID \(entry.pid))")
             }
         }
     }

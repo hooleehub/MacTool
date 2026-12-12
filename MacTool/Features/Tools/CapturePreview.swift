@@ -20,10 +20,7 @@ final class CapturePreviewController {
         let hosting = NSHostingView(rootView: CapturePreviewView(model: model, controller: self))
         panel.contentView = hosting
         let size = NSSize(width: width, height: hosting.fittingSize.height)
-        let mouse = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? NSRect(origin: .zero, size: size)
-        panel.setFrame(NSRect(x: visible.maxX - size.width - 16, y: visible.minY + 16, width: size.width, height: size.height), display: false)
+        panel.setFrame(NSRect(origin: PanelKit.originBottomRight(size: size), size: size), display: false)
         panel.alphaValue = 0
         panel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { $0.duration = 0.15; panel.animator().alphaValue = 1 }
@@ -57,20 +54,7 @@ final class CapturePreviewController {
     }
 
     private func makePanel() -> NSPanel {
-        let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: width, height: 220),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: true
-        )
-        panel.level = .floating
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        panel.isReleasedWhenClosed = false
-        panel.hidesOnDeactivate = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-        return panel
+        PanelKit.makePanel(.init(size: NSSize(width: width, height: 220), level: .floating, transient: true, movable: false))
     }
 
     private static func summary(for result: CaptureResult) -> String {

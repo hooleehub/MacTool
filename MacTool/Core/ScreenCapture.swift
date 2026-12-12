@@ -251,22 +251,31 @@ final class ScreenCaptureService {
     static let showPreviewKey = "captureShowPreview"
     static let playSoundKey = "capturePlaySound"
     static let windowShadowKey = "captureWindowShadow"
+    static let addToStagingKey = "captureAddToStaging"
     static let permissionSettingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
 
     private(set) var capturing = false
     var message: String?
+    /// 截图自动进暂存架,由 App 入口注入
+    var staging: FileStagingStore?
 
     @ObservationIgnored private var process: Process?
 
     init() {
+        #if !MACTOOL_SCREENSHOTS
         CaptureFiles.purgeTemp()
+        #endif
         // 交互截图进行中退出 App 时一并结束 screencapture
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.process?.terminate() }
         }
     }
 
+    #if MACTOOL_SCREENSHOTS
+    static var hasPermission: Bool { true }
+    #else
     static var hasPermission: Bool { CGPreflightScreenCaptureAccess() }
+    #endif
 
     private static func bool(_ key: String) -> Bool {
         UserDefaults.standard.object(forKey: key) as? Bool ?? true
@@ -339,6 +348,9 @@ final class ScreenCaptureService {
             } catch {
                 message = "保存失败:\(error.localizedDescription)"
             }
+        }
+        if Self.bool(Self.addToStagingKey) {
+            staging?.addCopyingIntoStore(result.fileURL)
         }
         if Self.bool(Self.showPreviewKey) {
             CapturePreviewController.shared.show(result)

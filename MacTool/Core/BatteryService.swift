@@ -156,7 +156,11 @@ final class BatteryService {
 
     init(alertsEnabled: Bool = true) {
         self.alertsEnabled = alertsEnabled
+        #if MACTOOL_SCREENSHOTS
+        apply(ScreenshotSamples.battery)
+        #else
         acConnectedSince = UserDefaults.standard.object(forKey: Self.acSinceKey) as? Date
+        #endif
     }
 
     var percentText: String { supported ? "\(percent)%" : "--" }
@@ -204,6 +208,11 @@ final class BatteryService {
                 try? await Task.sleep(for: .seconds(15))
             }
         }
+    }
+
+    func stop() {
+        task?.cancel()
+        task = nil
     }
 
     private func apply(_ snap: BatterySnapshot) {

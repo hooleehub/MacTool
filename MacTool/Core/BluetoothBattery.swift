@@ -74,6 +74,14 @@ final class BluetoothBatteryService {
     private(set) var loaded = false
     private var task: Task<Void, Never>?
 
+    #if MACTOOL_SCREENSHOTS
+    init() {
+        devices = ScreenshotSamples.bluetooth
+        loaded = true
+    }
+
+    func start() {} // 页面 onAppear 不访问当前机器
+    #else
     func start() {
         guard task == nil else { return }
         task = Task { [weak self] in
@@ -88,6 +96,8 @@ final class BluetoothBatteryService {
             }
         }
     }
+
+    #endif
 
     func stop() {
         task?.cancel()

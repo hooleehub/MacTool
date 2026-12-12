@@ -171,8 +171,13 @@ final class ToolService {
     private(set) var caffeinating = false
     /// nil 表示不限时
     private(set) var caffeinateUntil: Date?
+    #if MACTOOL_SCREENSHOTS
+    private(set) var hiddenFiles = false
+    private(set) var desktopIcons = true
+    #else
     private(set) var hiddenFiles = SystemActions.hiddenFilesShown
     private(set) var desktopIcons = SystemActions.desktopIconsShown
+    #endif
     private(set) var ejecting = false
     var message: String?
 

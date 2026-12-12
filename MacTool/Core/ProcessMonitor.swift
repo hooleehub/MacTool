@@ -36,6 +36,14 @@ final class ProcessMonitor {
     private var task: Task<Void, Never>?
     private let limit = 5
 
+    #if MACTOOL_SCREENSHOTS
+    init() {
+        topCPU = ScreenshotSamples.processes
+        topMemory = topCPU.sorted { $0.memBytes > $1.memBytes }
+    }
+
+    func start() {} // 页面 onAppear 不访问当前机器
+    #else
     func start() {
         guard task == nil else { return }
         task = Task { [weak self] in
@@ -52,6 +60,8 @@ final class ProcessMonitor {
         }
     }
 
+    #endif
+
     func stop() {
         task?.cancel()
         task = nil
@@ -67,8 +77,12 @@ final class ProcessMonitor {
 
     /// GUI 应用返回应用名与图标,命令行进程返回 nil
     static func appInfo(for pid: Int32) -> (name: String, icon: NSImage)? {
+        #if MACTOOL_SCREENSHOTS
+        return nil // 示例 PID 不能解析到本机同号进程
+        #else
         guard let app = NSRunningApplication(processIdentifier: pid),
               let name = app.localizedName, let icon = app.icon else { return nil }
         return (name, icon)
+        #endif
     }
 }

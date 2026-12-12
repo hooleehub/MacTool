@@ -16,16 +16,14 @@ struct MonitorView: View {
                 diskCard
                 networkCard
                 if let message = processes.message {
-                    Text(message)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    StatusBanner(text: message)
                 }
                 Text("已运行 \(DurationFormatter.uptime(metrics.uptime))")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
             }
-            .padding(10)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
         }
         .onAppear { processes.start() }
         .onDisappear { processes.stop() }
@@ -34,11 +32,11 @@ struct MonitorView: View {
     // MARK: - CPU
 
     private var cpuCard: some View {
-        MonitorCard(title: "CPU", systemImage: "cpu", value: metrics.cpuPercentText) {
-            UsageChart(points: metrics.cpuHistory, color: .blue)
+        MonitorCard(title: "CPU", systemImage: "cpu", value: metrics.cpuPercentText, iconTint: AppPalette.performance) {
+            UsageChart(points: metrics.cpuHistory, color: AppPalette.performance)
             HStack(spacing: 12) {
-                StatText(label: "用户", value: SystemMetrics.percent(metrics.cpuUser), color: .blue)
-                StatText(label: "系统", value: SystemMetrics.percent(metrics.cpuSystem), color: .red)
+                StatText(label: "用户", value: SystemMetrics.percent(metrics.cpuUser), color: AppPalette.performance)
+                StatText(label: "系统", value: SystemMetrics.percent(metrics.cpuSystem), color: AppPalette.danger)
                 Spacer()
                 if metrics.loadAverage.count == 3 {
                     StatText(label: "负载", value: metrics.loadAverage.map { String(format: "%.2f", $0) }.joined(separator: " "))
@@ -59,7 +57,7 @@ struct MonitorView: View {
     // MARK: - GPU
 
     private var gpuCard: some View {
-        MonitorCard(title: "GPU", systemImage: "cube.transparent", value: metrics.gpuPercentText) {
+        MonitorCard(title: "GPU", systemImage: "cube.transparent", value: metrics.gpuPercentText, iconTint: .teal) {
             UsageChart(points: metrics.gpuHistory, color: .teal)
         }
     }
@@ -67,8 +65,8 @@ struct MonitorView: View {
     // MARK: - 内存
 
     private var memoryCard: some View {
-        MonitorCard(title: "内存", systemImage: "memorychip", value: metrics.memPercentText) {
-            UsageChart(points: metrics.memHistory, color: .purple)
+        MonitorCard(title: "内存", systemImage: "memorychip", value: metrics.memPercentText, iconTint: AppPalette.memory) {
+            UsageChart(points: metrics.memHistory, color: AppPalette.memory)
             HStack {
                 Text("\(ByteFormatter.string(metrics.memUsed)) / \(ByteFormatter.string(metrics.memTotal))")
                 Spacer()
@@ -76,11 +74,11 @@ struct MonitorView: View {
                     Text("交换 \(ByteFormatter.string(metrics.swapUsed))")
                 }
             }
-            .font(.caption)
+            .font(.system(size: 11))
             .foregroundStyle(.secondary)
             HStack(spacing: 12) {
-                StatText(label: "App", value: ByteFormatter.string(metrics.memApp), color: .purple)
-                StatText(label: "联动", value: ByteFormatter.string(metrics.memWired), color: .orange)
+                StatText(label: "App", value: ByteFormatter.string(metrics.memApp), color: AppPalette.memory)
+                StatText(label: "联动", value: ByteFormatter.string(metrics.memWired), color: AppPalette.warning)
                 StatText(label: "压缩", value: ByteFormatter.string(metrics.memCompressed), color: .gray)
                 Spacer()
             }
@@ -97,9 +95,8 @@ struct MonitorView: View {
 
     private var diskCard: some View {
         let fraction = metrics.diskTotal > 0 ? Double(metrics.diskUsed) / Double(metrics.diskTotal) : 0
-        return MonitorCard(title: "磁盘", systemImage: "internaldrive", value: SystemMetrics.percent(fraction)) {
-            ProgressView(value: fraction)
-                .tint(.orange)
+        return MonitorCard(title: "磁盘", systemImage: "internaldrive", value: SystemMetrics.percent(fraction), iconTint: AppPalette.warning) {
+            MetricMeter(fraction: fraction, color: fraction > 0.85 ? AppPalette.danger : AppPalette.warning, height: 6)
             HStack {
                 Text("已用 \(ByteFormatter.string(metrics.diskUsed)),可用 \(ByteFormatter.string(metrics.diskTotal - min(metrics.diskTotal, metrics.diskUsed)))")
                 Spacer()
